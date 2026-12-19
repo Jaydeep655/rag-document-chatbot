@@ -1,83 +1,87 @@
+"""RAG chatbot: ask questions about your own PDFs, with page citations.
+
+Run: streamlit run app.py
+Optional: set ANTHROPIC_API_KEY to answer with Claude instead of the local FLAN-T5 model.
 """
-New Project #1 — RAG Chatbot over Your Own Documents
--------------------------------------------------------
-Why add this: your CV lists LangChain + RAG as skills but no project actually
-demonstrates them end-to-end. This is the single most in-demand "GenAI" project
-pattern for remote ML/DS roles right now (customer-support bots, internal
-knowledge assistants, doc Q&A).
+from pathlib import Path
 
-What it does: upload PDFs -> chunks + embeds them -> stores in a local FAISS
-vector index -> answers questions grounded only in those documents, with
-source citations.
-
-Run locally:
-    pip install -r requirements.txt
-    export ANTHROPIC_API_KEY=sk-...      # or OPENAI_API_KEY, see note below
-    streamlit run app.py
-
-Deploy: Streamlit Cloud or HF Spaces (add your API key as a secret, never hardcode it).
-"""
-
-import os
 import streamlit as st
-from langchain_community.document_loaders import PyPDFLoader
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.vectorstores import FAISS
-from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_anthropic import ChatAnthropic
-from langchain.chains import RetrievalQA
 
-st.set_page_config(page_title="RAG Document Chatbot", layout="wide")
-st.title("📄 RAG Chatbot — Ask Questions About Your Documents")
-st.caption("Upload one or more PDFs. Answers are grounded in the documents, with sources cited.")
+import rag
 
-if "ANTHROPIC_API_KEY" not in os.environ:
-    st.warning("Set the ANTHROPIC_API_KEY environment variable (or swap in OPENAI_API_KEY + "
-               "`from langchain_openai import ChatOpenAI` below) before running.")
+SAMPLE = Path(__file__).parent / "sample_handbook.pdf"
+SAMPLE_QUESTIONS = [
+    "How many days of paid annual leave do employees get?",
+    "What is the hotel limit per night?",
+    "How should a lost laptop be reported?",
+]
+MAX_MB = 10
 
-uploaded_files = st.file_uploader("Upload PDFs", type="pdf", accept_multiple_files=True)
+st.set_page_config(page_title="RAG Document Chatbot", page_icon="📄", layout="wide")
+get_embeddings = st.cache_resource(show_spinner="Loading the embedding model...")(rag.load_embeddings)
+get_llm = st.cache_resource(show_spinner="Loading the language model (first visit only)...")(rag.load_llm)
+
+st.title("📄 RAG Chatbot: Ask Questions About Your Documents")
+st.caption("Answers come only from the passages retrieved from your PDF, with the source page cited.")
+
+with st.sidebar:
+    st.header("Document")
+    uploads = st.file_uploader(f"Upload PDFs (up to {MAX_MB} MB each)", type="pdf", accept_multiple_files=True)
+    if not uploads:
+        st.info("Using a sample employee handbook for a fictional company. Upload a PDF to use your own.")
+    st.caption("This is a public demo: please don't upload confidential documents. "
+               "Files are kept in memory for your session only.")
+
+files = [(u.name, u.getvalue()) for u in uploads] if uploads else [(SAMPLE.name, SAMPLE.read_bytes())]
+if any(len(data) > MAX_MB * 1024 * 1024 for _, data in files):
+    st.error(f"Please keep each PDF under {MAX_MB} MB.")
+    st.stop()
+
+# The index lives in this visitor's session, so uploads are never shared between visitors
+key = [(u.file_id, u.name) for u in uploads] if uploads else "sample"
+if st.session_state.get("key") != key:
+    with st.spinner("Indexing the document..."):
+        try:
+            st.session_state["store"] = rag.build_index(files, get_embeddings())
+        except Exception:
+            st.error("That PDF could not be read. It may be damaged or password-protected.")
+            st.stop()
+    st.session_state["key"] = key
+    st.session_state["messages"] = []
+
+store = st.session_state["store"]
+if store is None:
+    st.error("No text found in that PDF. Scanned pages need OCR first.")
+    st.stop()
 
 
-@st.cache_resource(show_spinner="Indexing documents...")
-def build_index(file_bytes_list):
-    docs = []
-    for i, file_bytes in enumerate(file_bytes_list):
-        tmp_path = f"/tmp/upload_{i}.pdf"
-        with open(tmp_path, "wb") as f:
-            f.write(file_bytes)
-        loader = PyPDFLoader(tmp_path)
-        docs.extend(loader.load())
-
-    splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)
-    chunks = splitter.split_documents(docs)
-
-    # Free, local embedding model — no API cost for the retrieval step
-    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-    vectorstore = FAISS.from_documents(chunks, embeddings)
-    return vectorstore
+def show(message):
+    with st.chat_message(message["role"]):
+        st.write(message["text"])
+        if message.get("sources"):
+            with st.expander("Retrieved passages"):
+                for s in message["sources"]:
+                    st.markdown(f"**{s['source']}, page {s['page']}**")
+                    st.text(s["text"])
 
 
-if uploaded_files:
-    file_bytes_list = [f.read() for f in uploaded_files]
-    vectorstore = build_index(file_bytes_list)
+for m in st.session_state["messages"]:
+    show(m)
 
-    llm = ChatAnthropic(model="claude-sonnet-4-6", temperature=0)
-    qa_chain = RetrievalQA.from_chain_type(
-        llm=llm,
-        retriever=vectorstore.as_retriever(search_kwargs={"k": 4}),
-        return_source_documents=True,
-    )
+question = st.chat_input("Ask a question about the document")
+if not uploads:
+    for col, q in zip(st.columns(len(SAMPLE_QUESTIONS)), SAMPLE_QUESTIONS):
+        if col.button(q, use_container_width=True):
+            question = q
 
-    query = st.text_input("Ask a question about your documents:")
-    if query:
-        with st.spinner("Thinking..."):
-            result = qa_chain.invoke({"query": query})
-        st.markdown("### Answer")
-        st.write(result["result"])
-
-        with st.expander("Sources used"):
-            for doc in result["source_documents"]:
-                page = doc.metadata.get("page", "?")
-                st.markdown(f"**Page {page}:** {doc.page_content[:300]}...")
-else:
-    st.info("Upload a PDF to get started — try a resume, a research paper, or a company handbook.")
+if question:
+    user = {"role": "user", "text": question}
+    show(user)
+    with st.spinner("Searching the document and writing an answer..."):
+        text, docs = rag.answer(question, store, get_llm())
+    if text != rag.NOT_FOUND:
+        text += f"\n\n*Source: {docs[0].metadata['source']}, page {docs[0].metadata['page']}*"
+    reply = {"role": "assistant", "text": text,
+             "sources": [{**d.metadata, "text": d.page_content} for d in docs]}
+    show(reply)
+    st.session_state["messages"] += [user, reply]
