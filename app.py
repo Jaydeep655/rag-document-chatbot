@@ -15,7 +15,7 @@ SAMPLE = Path(__file__).parent / "sample_handbook.pdf"
 SAMPLE_QUESTIONS = [
     "How many days of paid annual leave do employees get?",
     "What is the hotel limit per night?",
-    "How should a lost laptop be reported?",
+    "How quickly must a lost laptop be reported?",
 ]
 MAX_MB = 10
 
