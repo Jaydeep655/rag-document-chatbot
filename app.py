@@ -58,7 +58,7 @@ if store is None:
     st.error("No text found in that PDF. Scanned pages need OCR before they can be searched.")
     st.stop()
 
-chunks = list(store.docstore._dict.values())
+chunks = store.chunks
 pages = len({(c.metadata["source"], c.metadata["page"]) for c in chunks})
 with st.sidebar:
     names = ", ".join(escape(name) for name, _ in files)

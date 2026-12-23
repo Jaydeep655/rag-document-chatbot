@@ -1,0 +1,26 @@
+{
+  "benchmark": "SQuAD v1.1 validation",
+  "paragraphs": 2067,
+  "chunks": 2904,
+  "questions": 1000,
+  "results": {
+    "Embeddings only": {
+      "hit@1": 0.62,
+      "hit@2": 0.734,
+      "hit@4": 0.826,
+      "hit@8": 0.891
+    },
+    "Keywords only": {
+      "hit@1": 0.68,
+      "hit@2": 0.786,
+      "hit@4": 0.861,
+      "hit@8": 0.904
+    },
+    "Hybrid (used in the app)": {
+      "hit@1": 0.703,
+      "hit@2": 0.809,
+      "hit@4": 0.89,
+      "hit@8": 0.944
+    }
+  }
+}
